@@ -123,6 +123,7 @@ pub struct Frame {
     last_repaint: SystemTime,
     next_repaint: Arc<Mutex<NextRepaint>>,
     paint_count: u64,
+    repaint_when_exposed: bool,
     window_shown: bool,
     closed: bool,
     clipboard: Clipboard,
@@ -279,6 +280,7 @@ impl Frame {
             last_repaint: start_time,
             next_repaint,
             paint_count: 0,
+            repaint_when_exposed: false,
             window_shown: false,
             closed: false,
             clipboard,
@@ -345,6 +347,11 @@ impl Frame {
             };
         }
 
+        // egui sends each texture change only once, so apply it even if this frame is not painted
+        for (id, image_delta) in &full_output.textures_delta.set {
+            self.egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta);
+        }
+
         let mut suboptimal_surface = false;
         let output = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(output) => output,
@@ -355,21 +362,33 @@ impl Frame {
             wgpu::CurrentSurfaceTexture::Outdated => {
                 log::warn!("Skipping frame because wgpu surface is outdated");
                 self.surface.configure(&self.device, &self.surface_config);
+                self.finish_skipped_frame(&full_output.textures_delta);
                 return Ok(FrameRunEffect::None);
             }
             wgpu::CurrentSurfaceTexture::Timeout => {
                 log::warn!("Skipping frame because wgpu surface timed out");
                 self.surface.configure(&self.device, &self.surface_config);
+                self.finish_skipped_frame(&full_output.textures_delta);
                 return Ok(FrameRunEffect::None);
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
                 log::debug!("Skipping frame because wgpu surface is occluded");
+                self.repaint_when_exposed = true;
+                // A hidden window's surface reports occluded on macOS, so the first paint can never happen
+                if !self.window_shown {
+                    self.window.show();
+                    self.window.raise();
+                    self.window_shown = true;
+                }
+                self.finish_skipped_frame(&full_output.textures_delta);
                 return Ok(FrameRunEffect::None);
             }
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Validation => {
+                self.finish_skipped_frame(&full_output.textures_delta);
                 return Err(FrameRunError::WgpuSurfaceLost);
             }
         };
+
         let output_view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let paint_jobs =
@@ -379,10 +398,6 @@ impl Frame {
             size_in_pixels: [self.surface_config.width, self.surface_config.height],
             pixels_per_point: full_output.pixels_per_point,
         };
-
-        for (id, image_delta) in &full_output.textures_delta.set {
-            self.egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta);
-        }
 
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -439,6 +454,16 @@ impl Frame {
         Ok(FrameRunEffect::None)
     }
 
+    /// Submits texture uploads and frees textures. Without a submission, wgpu keeps the memory of every
+    /// pending upload.
+    fn finish_skipped_frame(&mut self, textures_delta: &egui::TexturesDelta) {
+        self.queue.submit([]);
+
+        for id in &textures_delta.free {
+            self.egui_renderer.free_texture(id);
+        }
+    }
+
     pub fn update_egui_theme(&mut self, theme_preference: egui::ThemePreference) {
         self.platform.context().set_theme(theme_preference);
     }
@@ -459,6 +484,10 @@ impl Frame {
                     WindowEvent::CloseRequested => {
                         self.closed = true;
                         return;
+                    }
+                    WindowEvent::Exposed if self.repaint_when_exposed => {
+                        self.repaint_when_exposed = false;
+                        self.paint_count = 0;
                     }
                     WindowEvent::PixelSizeChanged(..) | WindowEvent::Resized(..) => {
                         let (width, height) = self.window.size_in_pixels();
