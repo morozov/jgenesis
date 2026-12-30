@@ -392,12 +392,10 @@ where
         turbo_mappings: &[((Button, Player), &Vec<GenericInput>)],
         hotkey_mappings: &[(Hotkey, &Vec<GenericInput>)],
     ) {
+        self.release_inputs(|_| true);
+
         self.mappings.clear();
         self.inputs_to_buttons.clear();
-        self.active_inputs.clear();
-        self.active_canonical_inputs.clear();
-        self.active_turbo_buttons.clear();
-        self.active_hotkeys.clear();
 
         for (mappings, turbo) in [(button_mappings, false), (turbo_mappings, true)] {
             for &((button, player), mapping) in mappings {
@@ -671,12 +669,17 @@ where
         }
     }
 
-    fn unset_all_gamepad_inputs(&mut self) {
-        // Allocation to avoid borrow checker issues is fine, this won't be called frequently
-        let gamepad_inputs: Vec<_> = self.inputs_to_buttons.keys().copied().collect();
+    fn release_gamepad_inputs(&mut self) {
+        self.release_inputs(|input| matches!(input, GenericInput::Gamepad { .. }));
+    }
 
-        for input in gamepad_inputs {
-            self.handle_input(input.0, false);
+    fn release_inputs(&mut self, filter: impl Fn(GenericInput) -> bool) {
+        // Allocation to avoid borrow checker issues is fine, this won't be called frequently
+        let inputs: Vec<_> =
+            self.active_inputs.iter().copied().filter(|&input| filter(input)).collect();
+
+        for input in inputs {
+            self.handle_input(input, false);
         }
     }
 }
@@ -898,7 +901,7 @@ where
                 self.push_gyro_event(data[1]);
             }
             Event::JoyDeviceAdded { .. } | Event::JoyDeviceRemoved { .. } => {
-                self.state.unset_all_gamepad_inputs();
+                self.state.release_gamepad_inputs();
             }
             _ => {}
         }
@@ -1044,6 +1047,58 @@ mod tests {
         ($keycode:ident) => {
             GenericInput::Keyboard(KeyboardInput::Keycode(Keycode::$keycode))
         };
+    }
+
+    fn gamepad_button(gamepad_idx: u32, button: u8) -> GenericInput {
+        GenericInput::Gamepad { gamepad_idx, action: GamepadAction::Button(button) }
+    }
+
+    #[test]
+    fn gamepad_release_keeps_other_held_inputs() {
+        let mut input_state = InputMapperState::new();
+        input_state.update_mappings(
+            &[
+                ((SmsGgButton::Button1, Player::One), &vec![gamepad_button(0, 1)]),
+                ((SmsGgButton::Button2, Player::One), &vec![key_input!(F)]),
+            ],
+            &[],
+            &[],
+        );
+
+        let mut state = new_smsgg_state();
+        for input in [gamepad_button(0, 1), gamepad_button(0, 2), key_input!(F)] {
+            state.handle_input(&mut input_state, input, true);
+        }
+
+        input_state.release_gamepad_inputs();
+        take_events(&mut state.inputs, &mut state.hotkeys, &mut input_state);
+
+        let mut expected = SmsGgInputs::default();
+        expected.p1.button2 = true;
+        assert_eq!(expected, state.inputs);
+        assert_eq!(input_state.active_inputs, into_hash_set([key_input!(F)]));
+    }
+
+    #[test]
+    fn mapping_update_releases_held_inputs() {
+        let mut input_state = InputMapperState::new();
+        input_state.update_mappings(
+            &[((SmsGgButton::Button1, Player::One), &vec![key_input!(F)])],
+            &[((SmsGgButton::Button2, Player::One), &vec![key_input!(G)])],
+            &[(Hotkey::Rewind, &vec![key_input!(R)])],
+        );
+
+        let mut state = new_smsgg_state();
+        for input in [key_input!(F), key_input!(G), key_input!(R)] {
+            state.handle_input(&mut input_state, input, true);
+        }
+        assert_eq!(state.hotkeys, into_hash_set([Hotkey::Rewind]));
+
+        input_state.update_mappings(&[], &[], &[]);
+        input_state.toggle_turbo_states();
+        take_events(&mut state.inputs, &mut state.hotkeys, &mut input_state);
+        assert_eq!(SmsGgInputs::default(), state.inputs);
+        assert_eq!(state.hotkeys, FxHashSet::default());
     }
 
     #[test]
