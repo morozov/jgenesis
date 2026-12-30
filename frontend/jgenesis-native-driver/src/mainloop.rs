@@ -1,6 +1,6 @@
 mod audio;
 mod capture;
-mod create;
+pub(crate) mod create;
 mod gb;
 mod gba;
 mod genesis;
@@ -32,7 +32,7 @@ pub use state::{SAVE_STATE_SLOTS, SaveStateMetadata};
 use crate::archive::ArchiveError;
 use crate::config::CommonConfig;
 use crate::fpstracker::FpsTracker;
-use crate::input::{InputEvent, InputMapper, Joysticks};
+use crate::input::{GamepadMappings, InputEvent, InputMapper, Joysticks};
 use crate::mainloop::audio::{SdlAudioOutput, SdlAudioOutputHandle};
 use crate::mainloop::capture::{CaptureError, CaptureThreadHandle, StartCapture};
 use crate::mainloop::create::WindowTitle;
@@ -416,6 +416,7 @@ pub(crate) struct NativeEmulatorArgs<'input, 'turbo, Emulator: EmulatorTrait> {
     pub save_state_path: PathBuf,
     pub button_mappings: ButtonMappingVec<'input, Emulator::Button>,
     pub turbo_mappings: ButtonMappingVec<'turbo, Emulator::Button>,
+    pub gamepad_mappings: GamepadMappings<Emulator::Button>,
     pub initial_inputs: Emulator::Inputs,
     pub debug_fn: NativeDebugFn<Emulator>,
 }
@@ -433,6 +434,7 @@ where
         save_path: PathBuf,
         save_state_path: PathBuf,
         button_mappings: ButtonMappingVec<'input, Emulator::Button>,
+        gamepad_mappings: GamepadMappings<Emulator::Button>,
     ) -> Self {
         NativeEmulatorArgs {
             create_emulator_fn,
@@ -445,6 +447,7 @@ where
             save_state_path,
             button_mappings,
             turbo_mappings: vec![],
+            gamepad_mappings,
             initial_inputs: Emulator::Inputs::default(),
             debug_fn: jgenesis_debugger_frontend::null_debug_fn,
         }
@@ -496,6 +499,7 @@ where
             save_state_path,
             button_mappings,
             turbo_mappings,
+            gamepad_mappings,
             initial_inputs,
             debug_fn,
         }: NativeEmulatorArgs<'_, '_, Emulator>,
@@ -508,6 +512,7 @@ where
             &common_config,
             &button_mappings,
             &turbo_mappings,
+            gamepad_mappings,
         );
 
         let hotkey_state = HotkeyState::new(&common_config, debug_fn);

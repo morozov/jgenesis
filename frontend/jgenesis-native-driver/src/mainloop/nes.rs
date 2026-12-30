@@ -6,10 +6,13 @@ use crate::{NativeEmulator, NativeEmulatorResult, extensions};
 use nes_core::api::NesEmulator;
 use nes_core::input::{NesInputDevice, NesInputs, ZapperState};
 
-use crate::mainloop::create::{CreatableEmulator, ReadInputResult};
+use crate::mainloop::create::{CreatableEmulator, ReadInputResult, convert_genesis_mappings};
+use genesis_config::GenesisButton;
 use jgenesis_common::frontend::SaveWriter;
+use jgenesis_common::input::Player;
+use jgenesis_native_config::input::gamepad::GamepadProfile;
 use jgenesis_native_config::input::mappings::{ButtonMappingVec, NesControllerType};
-use nes_config::NesJoypadState;
+use nes_config::{NesButton, NesJoypadState};
 
 trait NesControllerTypeExt {
     fn to_input_device(self) -> NesInputDevice;
@@ -80,6 +83,25 @@ impl CreatableEmulator for NesEmulator {
 
     fn turbo_input_mappings(config: &Self::NativeConfig) -> ButtonMappingVec<'_, Self::Button> {
         config.inputs.to_turbo_mapping_vec()
+    }
+
+    fn gamepad_profile_mappings(
+        profile: &GamepadProfile,
+        player: Player,
+    ) -> (ButtonMappingVec<'_, Self::Button>, ButtonMappingVec<'_, Self::Button>) {
+        convert_genesis_mappings(profile, player, |button| {
+            Some(match button {
+                GenesisButton::Up => NesButton::Up,
+                GenesisButton::Left => NesButton::Left,
+                GenesisButton::Right => NesButton::Right,
+                GenesisButton::Down => NesButton::Down,
+                GenesisButton::B => NesButton::B,
+                GenesisButton::C => NesButton::A,
+                GenesisButton::Start => NesButton::Start,
+                GenesisButton::Mode => NesButton::Select,
+                _ => return None,
+            })
+        })
     }
 
     fn debug_fn() -> Option<NativeDebugFn<Self>> {

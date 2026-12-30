@@ -1,9 +1,13 @@
 use crate::config::{CommonConfig, GameBoyConfig};
-use crate::mainloop::create::{CreatableEmulator, ReadInputResult};
+use crate::mainloop::create::{CreatableEmulator, ReadInputResult, convert_genesis_mappings};
 use crate::mainloop::{CreatedEmulator, NativeDebugFn, create, file_name_no_ext};
 use crate::{NativeEmulator, NativeEmulatorError, NativeEmulatorResult, extensions};
+use gb_config::GameBoyButton;
 use gb_core::api::{BootRoms, GameBoyEmulator};
+use genesis_config::GenesisButton;
 use jgenesis_common::frontend::SaveWriter;
+use jgenesis_common::input::Player;
+use jgenesis_native_config::input::gamepad::GamepadProfile;
 use jgenesis_native_config::input::mappings::ButtonMappingVec;
 use std::fs;
 use std::path::PathBuf;
@@ -64,6 +68,26 @@ impl CreatableEmulator for GameBoyEmulator {
 
     fn turbo_input_mappings(config: &Self::NativeConfig) -> ButtonMappingVec<'_, Self::Button> {
         config.inputs.to_turbo_mapping_vec()
+    }
+
+    fn gamepad_profile_mappings(
+        profile: &GamepadProfile,
+        _player: Player,
+    ) -> (ButtonMappingVec<'_, Self::Button>, ButtonMappingVec<'_, Self::Button>) {
+        // All gamepads control the same buttons
+        convert_genesis_mappings(profile, Player::One, |button| {
+            Some(match button {
+                GenesisButton::Up => GameBoyButton::Up,
+                GenesisButton::Left => GameBoyButton::Left,
+                GenesisButton::Right => GameBoyButton::Right,
+                GenesisButton::Down => GameBoyButton::Down,
+                GenesisButton::B => GameBoyButton::B,
+                GenesisButton::C => GameBoyButton::A,
+                GenesisButton::Start => GameBoyButton::Start,
+                GenesisButton::Mode => GameBoyButton::Select,
+                _ => return None,
+            })
+        })
     }
 
     fn debug_fn() -> Option<NativeDebugFn<Self>> {

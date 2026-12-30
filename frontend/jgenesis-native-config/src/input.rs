@@ -1,6 +1,8 @@
+pub mod gamepad;
 pub mod mappings;
 mod serialize;
 
+use crate::input::gamepad::GamepadProfile;
 use crate::input::mappings::PceInputConfig;
 use crate::input::mappings::{
     GameBoyInputConfig, GbaInputConfig, GenesisInputConfig, HotkeyConfig, NesInputConfig,
@@ -429,6 +431,7 @@ pub struct InputAppConfig {
     pub gyro_sensitivity: f32,
     pub gyro_axis: GamepadAxis,
     pub invert_gyro_joy_axis: bool,
+    pub gamepad_profiles: Vec<GamepadProfile>,
 }
 
 const DEFAULT_AXIS_DEADZONE: i16 = 8000;
@@ -454,6 +457,7 @@ impl Default for InputAppConfig {
             gyro_sensitivity: 1.0,
             gyro_axis: GamepadAxis { gamepad_idx: 0, axis_idx: 0 },
             invert_gyro_joy_axis: false,
+            gamepad_profiles: vec![],
         }
     }
 }

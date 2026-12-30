@@ -1,6 +1,7 @@
 use crate::app::GenericButton;
 use crate::app::input::InputMappingSet;
 use egui::{RichText, Window};
+use jgenesis_native_config::input::gamepad::GamepadGuid;
 use jgenesis_native_config::input::{
     AxisDirection, GamepadAction, GamepadAxis, GenericInput, HatDirection, InputAppConfig,
     KeyboardInput,
@@ -223,7 +224,7 @@ impl InputCollectionState {
 
         Window::new(TITLE).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
             self.mouse_over_window = ui.rect_contains_pointer(ui.max_rect());
-            render_input_window(joysticks, self.buttons[0], ui);
+            render_input_window(joysticks, self.buttons[0], self.mapping, ui);
         });
 
         self.aborted = !open;
@@ -253,8 +254,18 @@ impl InputCollectionState {
             ctx.request_repaint();
         }
 
-        if let Some(input) = self.maybe_collect_input(event, gui_window_id, joysticks) {
+        if let InputMappingSet::Gamepad(guid) = self.mapping
+            && !can_configure_gamepad(event, guid, joysticks)
+        {
+            return;
+        }
+
+        if let Some(mut input) = self.maybe_collect_input(event, gui_window_id, joysticks) {
             let button = self.buttons[0];
+
+            if matches!(self.mapping, InputMappingSet::Gamepad(_)) {
+                reset_gamepad_idx(&mut input);
+            }
 
             log::info!("Received input {input:?} for button {button:?}");
 
@@ -428,6 +439,33 @@ impl InputCollectionState {
     }
 }
 
+/// Returns whether input configuration for the given gamepad model accepts the event. Rejects
+/// inputs from the keyboard, the mouse, and other gamepad models.
+fn can_configure_gamepad(event: &Event, guid: GamepadGuid, joysticks: &mut Joysticks) -> bool {
+    match *event {
+        Event::KeyDown { .. }
+        | Event::KeyUp { .. }
+        | Event::MouseButtonDown { .. }
+        | Event::MouseButtonUp { .. } => false,
+        Event::JoyButtonDown { which, .. }
+        | Event::JoyButtonUp { which, .. }
+        | Event::JoyAxisMotion { which, .. }
+        | Event::JoyHatMotion { which, .. } => joysticks
+            .map_to_device_id(which)
+            .and_then(|device_id| joysticks.device(device_id))
+            .is_some_and(|joystick| GamepadGuid::of(joystick) == guid),
+        _ => true,
+    }
+}
+
+fn reset_gamepad_idx(inputs: &mut [GenericInput]) {
+    for input in inputs {
+        if let GenericInput::Gamepad { gamepad_idx, .. } = input {
+            *gamepad_idx = 0;
+        }
+    }
+}
+
 fn keyboard_input_for(
     keycode: Option<Keycode>,
     scancode: Option<Scancode>,
@@ -523,7 +561,12 @@ fn hats_starting_state(
     })
 }
 
-fn render_input_window(joysticks: &Joysticks, button: GenericButton, ui: &mut egui::Ui) {
+fn render_input_window(
+    joysticks: &Joysticks,
+    button: GenericButton,
+    mapping: InputMappingSet,
+    ui: &mut egui::Ui,
+) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label("Configuring button:");
@@ -535,9 +578,15 @@ fn render_input_window(joysticks: &Joysticks, button: GenericButton, ui: &mut eg
         if button.is_axis_only() {
             ui.label("Press a gamepad axis direction.");
         } else {
+            let instruction = match mapping {
+                InputMappingSet::Gamepad(_) => "Press an input on the selected gamepad.",
+                InputMappingSet::One | InputMappingSet::Two => {
+                    "Press a key, a gamepad input, or a mouse button. Mouse clicks must be on this window."
+                }
+            };
             ui.label(
                 format!(
-                    "Press a key, a gamepad input, or a mouse button. Mouse clicks must be on this window. Combinations of up to {} inputs simultaneously are supported.",
+                    "{instruction} Combinations of up to {} inputs simultaneously are supported.",
                     jgenesis_native_driver::input::MAX_MAPPING_LEN,
                 )
             );

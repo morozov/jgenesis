@@ -3,10 +3,13 @@ use crate::config::{CommonConfig, SnesConfig};
 use crate::mainloop::{CreatedEmulator, NativeDebugFn, create};
 use crate::{NativeEmulator, NativeEmulatorResult, extensions};
 
-use crate::mainloop::create::{CreatableEmulator, ReadInputResult};
+use crate::mainloop::create::{CreatableEmulator, ReadInputResult, convert_genesis_mappings};
+use genesis_config::GenesisButton;
 use jgenesis_common::frontend::SaveWriter;
+use jgenesis_common::input::Player;
+use jgenesis_native_config::input::gamepad::GamepadProfile;
 use jgenesis_native_config::input::mappings::{ButtonMappingVec, SnesControllerType};
-use snes_config::SnesJoypadState;
+use snes_config::{SnesButton, SnesJoypadState};
 use snes_core::api::SnesEmulator;
 use snes_core::input::{SnesController, SnesInputs, SnesMouseState, SuperScopeState};
 
@@ -112,6 +115,29 @@ impl CreatableEmulator for SnesEmulator {
 
     fn turbo_input_mappings(config: &Self::NativeConfig) -> ButtonMappingVec<'_, Self::Button> {
         config.inputs.to_turbo_mapping_vec()
+    }
+
+    fn gamepad_profile_mappings(
+        profile: &GamepadProfile,
+        player: Player,
+    ) -> (ButtonMappingVec<'_, Self::Button>, ButtonMappingVec<'_, Self::Button>) {
+        convert_genesis_mappings(profile, player, |button| {
+            Some(match button {
+                GenesisButton::Up => SnesButton::Up,
+                GenesisButton::Left => SnesButton::Left,
+                GenesisButton::Right => SnesButton::Right,
+                GenesisButton::Down => SnesButton::Down,
+                GenesisButton::A => SnesButton::Y,
+                GenesisButton::B => SnesButton::B,
+                GenesisButton::C => SnesButton::A,
+                GenesisButton::X => SnesButton::L,
+                GenesisButton::Y => SnesButton::X,
+                GenesisButton::Z => SnesButton::R,
+                GenesisButton::Start => SnesButton::Start,
+                GenesisButton::Mode => SnesButton::Select,
+                _ => return None,
+            })
+        })
     }
 
     fn debug_fn() -> Option<NativeDebugFn<Self>> {

@@ -6,7 +6,10 @@ use crate::{NativeEmulator, NativeEmulatorError, NativeEmulatorResult, extension
 
 use crate::mainloop::create::{CreatableEmulator, ReadInputResult, RomPatchResult};
 use jgenesis_common::frontend::SaveWriter;
+use jgenesis_common::input::Player;
+use jgenesis_native_config::input::gamepad::GamepadProfile;
 use jgenesis_native_config::input::mappings::ButtonMappingVec;
+use smsgg_config::SmsGgButton;
 use smsgg_core::{SmsGgEmulator, SmsGgHardware};
 use std::path::PathBuf;
 
@@ -159,6 +162,23 @@ impl CreatableEmulator for SmsGgEmulator {
 
     fn turbo_input_mappings(config: &Self::NativeConfig) -> ButtonMappingVec<'_, Self::Button> {
         config.inputs.to_turbo_mapping_vec()
+    }
+
+    fn gamepad_profile_mappings(
+        profile: &GamepadProfile,
+        player: Player,
+    ) -> (ButtonMappingVec<'_, Self::Button>, ButtonMappingVec<'_, Self::Button>) {
+        let mut buttons = vec![];
+        profile.smsgg.p1.to_mapping_vec(player, &mut buttons);
+        if let Some(pause) = &profile.smsgg.pause {
+            // Pause is a button on the console, not on a controller
+            buttons.push(((SmsGgButton::Pause, Player::One), pause));
+        }
+
+        let mut turbo = vec![];
+        profile.smsgg.p1_turbo.to_mapping_vec(player, &mut turbo);
+
+        (buttons, turbo)
     }
 
     fn debug_fn() -> Option<NativeDebugFn<Self>> {

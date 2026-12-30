@@ -36,6 +36,7 @@ use jgenesis_native_driver::extensions::Console;
 use jgenesis_native_driver::{NativeEmulatorError, SdlSubsystems, extensions, m3u};
 use nes_config::NesPalette;
 use rfd::FileDialog;
+use sdl3::event::Event;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -1429,6 +1430,8 @@ impl App {
 
         self.update_window_size_in_config(ui);
 
+        self.clean_up_gamepad_profiles();
+
         if self.config != self.last_saved_config {
             if should_reload_config(&self.config, &self.last_saved_config) {
                 self.reload_config();
@@ -1450,7 +1453,12 @@ impl App {
         self.state.rendered_first_frame = true;
     }
 
-    pub fn handle_sdl_event(&mut self, event: &sdl3::event::Event, ctx: &Context, window_id: u32) {
+    pub fn handle_sdl_event(&mut self, event: &Event, ctx: &Context, window_id: u32) {
+        if matches!(event, Event::JoyDeviceAdded { .. } | Event::JoyDeviceRemoved { .. }) {
+            // The input settings windows show the connected gamepads
+            ctx.request_repaint();
+        }
+
         if let Some(input_collection) = &mut self.state.input_collection {
             input_collection.handle_sdl_event(
                 event,

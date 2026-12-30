@@ -1,6 +1,8 @@
 use crate::config::CommonConfig;
 use jgenesis_common::frontend::DisplayInfo;
 use jgenesis_common::input::Player;
+use jgenesis_native_config::input::gamepad::{GamepadGuid, GamepadProfile};
+use jgenesis_native_config::input::mappings::ButtonMappingVec;
 use jgenesis_native_config::input::{
     AccelerometerControl, AxisDirection, GamepadAction, GamepadAxis, GenericInput, GyroControl,
     HatDirection, Hotkey, KeyboardInput,
@@ -16,6 +18,7 @@ use std::array;
 use std::cell::RefCell;
 use std::fmt::Debug;
 use std::hash::Hash;
+use std::iter;
 use std::ops::Deref;
 use std::rc::Rc;
 use std::time::Duration;
@@ -277,6 +280,18 @@ impl Joysticks {
         self.device_id_to_idx.get(&device_id).map(|&idx| self.open_joysticks[idx].1.iter().copied())
     }
 
+    /// Device IDs and GUIDs of all open gamepads, in connection order.
+    #[must_use]
+    pub fn device_guids(&self) -> Vec<(u32, GamepadGuid)> {
+        self.open_joysticks
+            .iter()
+            .filter_map(|(joystick, _)| {
+                let device_id = self.joystick_id_to_device_id.get(&joystick.id())?;
+                Some((*device_id, GamepadGuid::of(joystick)))
+            })
+            .collect()
+    }
+
     pub fn all_devices(
         &self,
     ) -> impl Iterator<Item = (u32, &'_ (Joystick, InitialAxisDirections))> + '_ {
@@ -393,7 +408,17 @@ where
         hotkey_mappings: &[(Hotkey, &Vec<GenericInput>)],
     ) {
         self.release_inputs(|_| true);
+        self.replace_mappings(button_mappings, turbo_mappings, hotkey_mappings);
+    }
 
+    /// Replaces the mappings but keeps the state of held inputs. Inputs with a different mapping
+    /// must be released first.
+    fn replace_mappings(
+        &mut self,
+        button_mappings: &[((Button, Player), &Vec<GenericInput>)],
+        turbo_mappings: &[((Button, Player), &Vec<GenericInput>)],
+        hotkey_mappings: &[(Hotkey, &Vec<GenericInput>)],
+    ) {
         self.mappings.clear();
         self.inputs_to_buttons.clear();
 
@@ -669,6 +694,21 @@ where
         }
     }
 
+    fn handle_gamepads_changed(
+        &mut self,
+        mappings: &AllMappings<Button>,
+        device_guids: &[(u32, GamepadGuid)],
+    ) {
+        self.release_gamepad_inputs();
+
+        let (buttons, turbo) = mappings.with_connected_gamepads(device_guids);
+        self.replace_mappings(
+            &to_mapping_refs(&buttons),
+            &to_mapping_refs(&turbo),
+            &mappings.hotkey_refs(),
+        );
+    }
+
     fn release_gamepad_inputs(&mut self) {
         self.release_inputs(|input| matches!(input, GenericInput::Gamepad { .. }));
     }
@@ -682,6 +722,125 @@ where
             self.handle_input(input, false);
         }
     }
+}
+
+type OwnedMappingVec<Button> = Vec<((Button, Player), Vec<GenericInput>)>;
+
+fn to_owned_mappings<Button: Copy>(
+    mappings: &[((Button, Player), &Vec<GenericInput>)],
+) -> OwnedMappingVec<Button> {
+    mappings.iter().map(|&(button, inputs)| (button, inputs.clone())).collect()
+}
+
+fn to_mapping_refs<Button: Copy>(
+    mappings: &OwnedMappingVec<Button>,
+) -> ButtonMappingVec<'_, Button> {
+    mappings.iter().map(|(button, inputs)| (*button, inputs)).collect()
+}
+
+type GamepadMappingsFn<Button> =
+    for<'a> fn(
+        &'a GamepadProfile,
+        Player,
+    ) -> (ButtonMappingVec<'a, Button>, ButtonMappingVec<'a, Button>);
+
+/// Button mappings for each gamepad model.
+pub(crate) struct GamepadMappings<Button> {
+    user_profiles: Vec<GamepadProfile>,
+    mappings_fn: GamepadMappingsFn<Button>,
+}
+
+impl<Button> GamepadMappings<Button> {
+    /// `mappings_fn` returns the regular and turbo mappings of a profile for the given player.
+    pub fn new(user_profiles: Vec<GamepadProfile>, mappings_fn: GamepadMappingsFn<Button>) -> Self {
+        Self { user_profiles, mappings_fn }
+    }
+
+    fn profile(&self, guid: GamepadGuid) -> GamepadProfile {
+        self.user_profiles
+            .iter()
+            .find(|profile| profile.guid == guid)
+            .cloned()
+            .unwrap_or_else(|| GamepadProfile::default_for(guid))
+    }
+}
+
+struct AllMappings<Button> {
+    buttons: OwnedMappingVec<Button>,
+    turbo: OwnedMappingVec<Button>,
+    hotkeys: Vec<(Hotkey, Vec<GenericInput>)>,
+    gamepads: GamepadMappings<Button>,
+}
+
+impl<Button: Copy> AllMappings<Button> {
+    fn new(
+        button_mappings: &[((Button, Player), &Vec<GenericInput>)],
+        turbo_mappings: &[((Button, Player), &Vec<GenericInput>)],
+        hotkey_mappings: &[(Hotkey, &Vec<GenericInput>)],
+        gamepads: GamepadMappings<Button>,
+    ) -> Self {
+        Self {
+            buttons: to_owned_mappings(button_mappings),
+            turbo: to_owned_mappings(turbo_mappings),
+            hotkeys: hotkey_mappings
+                .iter()
+                .map(|&(hotkey, inputs)| (hotkey, inputs.clone()))
+                .collect(),
+            gamepads,
+        }
+    }
+
+    fn hotkey_refs(&self) -> Vec<(Hotkey, &Vec<GenericInput>)> {
+        self.hotkeys.iter().map(|(hotkey, inputs)| (*hotkey, inputs)).collect()
+    }
+
+    /// Returns the regular and turbo mappings, including those of the connected gamepads.
+    ///
+    /// The first gamepad controls player 1, and the second gamepad controls player 2.
+    fn with_connected_gamepads(
+        &self,
+        device_guids: &[(u32, GamepadGuid)],
+    ) -> (OwnedMappingVec<Button>, OwnedMappingVec<Button>) {
+        let mut buttons = self.buttons.clone();
+        let mut turbo = self.turbo.clone();
+
+        for (&(gamepad_idx, guid), player) in device_guids.iter().zip([Player::One, Player::Two]) {
+            let profile = self.gamepads.profile(guid);
+            let left_stick =
+                profile.left_stick_dpad.then(|| GamepadProfile::left_stick_for(guid)).flatten();
+
+            let mapping_count = buttons.len() + turbo.len();
+            for profile in iter::once(&profile).chain(&left_stick) {
+                let (profile_buttons, profile_turbo) = (self.gamepads.mappings_fn)(profile, player);
+                buttons.extend(assign_gamepad(&profile_buttons, gamepad_idx));
+                turbo.extend(assign_gamepad(&profile_turbo, gamepad_idx));
+            }
+
+            if buttons.len() + turbo.len() > mapping_count {
+                log::info!("Applying input profile {guid} to gamepad {gamepad_idx} ({player:?})");
+            }
+        }
+
+        (buttons, turbo)
+    }
+}
+
+fn assign_gamepad<Button: Copy>(
+    mappings: &[((Button, Player), &Vec<GenericInput>)],
+    gamepad_idx: u32,
+) -> impl Iterator<Item = ((Button, Player), Vec<GenericInput>)> {
+    mappings.iter().map(move |&(button, inputs)| {
+        let inputs = inputs
+            .iter()
+            .map(|&input| match input {
+                GenericInput::Gamepad { action, .. } => {
+                    GenericInput::Gamepad { gamepad_idx, action }
+                }
+                _ => input,
+            })
+            .collect();
+        (button, inputs)
+    })
 }
 
 struct AccelerometerState {
@@ -702,6 +861,7 @@ pub(crate) struct InputMapper<Button> {
     rumble_enabled: bool,
     accelerometer: AccelerometerState,
     gyro: GyroState,
+    mappings: AllMappings<Button>,
     state: InputMapperState<Button>,
 }
 
@@ -714,10 +874,19 @@ where
         config: &CommonConfig,
         button_mappings: &[((Button, Player), &Vec<GenericInput>)],
         turbo_mappings: &[((Button, Player), &Vec<GenericInput>)],
+        gamepad_mappings: GamepadMappings<Button>,
     ) -> Self {
-        let mut state = InputMapperState::new();
         let hotkey_mappings = config.hotkey_config.to_mapping_vec();
-        state.update_mappings(button_mappings, turbo_mappings, &hotkey_mappings);
+        let mappings =
+            AllMappings::new(button_mappings, turbo_mappings, &hotkey_mappings, gamepad_mappings);
+        let (buttons, turbo) = mappings.with_connected_gamepads(&joysticks.borrow().device_guids());
+
+        let mut state = InputMapperState::new();
+        state.update_mappings(
+            &to_mapping_refs(&buttons),
+            &to_mapping_refs(&turbo),
+            &mappings.hotkey_refs(),
+        );
 
         Self {
             joysticks,
@@ -733,6 +902,7 @@ where
                 sensitivity: config.gyro_sensitivity,
                 invert_joy_axis: config.invert_gyro_joy_axis,
             },
+            mappings,
             state,
         }
     }
@@ -742,6 +912,7 @@ where
         config: &CommonConfig,
         button_mappings: &[((Button, Player), &Vec<GenericInput>)],
         turbo_mappings: &[((Button, Player), &Vec<GenericInput>)],
+        gamepad_mappings: GamepadMappings<Button>,
     ) {
         if config.accelerometer_control != self.accelerometer.control {
             self.accelerometer.current_value = [0.0; 2];
@@ -756,7 +927,16 @@ where
         self.gyro.invert_joy_axis = config.invert_gyro_joy_axis;
 
         let hotkey_mappings = config.hotkey_config.to_mapping_vec();
-        self.state.update_mappings(button_mappings, turbo_mappings, &hotkey_mappings);
+        self.mappings =
+            AllMappings::new(button_mappings, turbo_mappings, &hotkey_mappings, gamepad_mappings);
+
+        let (buttons, turbo) =
+            self.mappings.with_connected_gamepads(&self.joysticks.borrow().device_guids());
+        self.state.update_mappings(
+            &to_mapping_refs(&buttons),
+            &to_mapping_refs(&turbo),
+            &self.mappings.hotkey_refs(),
+        );
     }
 
     pub fn handle_event(
@@ -901,7 +1081,7 @@ where
                 self.push_gyro_event(data[1]);
             }
             Event::JoyDeviceAdded { .. } | Event::JoyDeviceRemoved { .. } => {
-                self.state.release_gamepad_inputs();
+                self.state.handle_gamepads_changed(&self.mappings, &joysticks.device_guids());
             }
             _ => {}
         }
@@ -981,8 +1161,12 @@ fn is_hat_direction_pressed(direction: HatDirection, state: HatState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mainloop::create::CreatableEmulator;
     use jgenesis_common::frontend::MappableInputs;
+    use nes_config::NesButton;
+    use nes_core::api::NesEmulator;
     use smsgg_config::{SmsGgButton, SmsGgInputs};
+    use smsgg_core::SmsGgEmulator;
     use std::marker::PhantomData;
 
     struct TestState<B, I: MappableInputs<B>> {
@@ -1051,6 +1235,98 @@ mod tests {
 
     fn gamepad_button(gamepad_idx: u32, button: u8) -> GenericInput {
         GenericInput::Gamepad { gamepad_idx, action: GamepadAction::Button(button) }
+    }
+
+    #[test]
+    fn gamepad_profiles_follow_connected_gamepads() {
+        let pad_a: GamepadGuid = "03000000111100001111000000000000".parse().unwrap();
+        let pad_b: GamepadGuid = "03000000222200002222000000000000".parse().unwrap();
+        let unknown_pad: GamepadGuid = "03000000333300003333000000000000".parse().unwrap();
+
+        let profiles = [(pad_a, 1, 6), (pad_b, 2, 7)].map(|(guid, button1, pause)| {
+            let mut profile = GamepadProfile::default_for(guid);
+            profile.smsgg.p1.button1 = Some(vec![gamepad_button(0, button1)]);
+            profile.smsgg.pause = Some(vec![gamepad_button(0, pause)]);
+            profile
+        });
+        let gamepads =
+            GamepadMappings::new(profiles.to_vec(), SmsGgEmulator::gamepad_profile_mappings);
+        let mappings = AllMappings::new(
+            &[((SmsGgButton::Button2, Player::One), &vec![key_input!(F)])],
+            &[],
+            &[],
+            gamepads,
+        );
+
+        let mut input_state = InputMapperState::new();
+        let mut state = new_smsgg_state();
+        let mut expected = SmsGgInputs::default();
+
+        // One gamepad
+        input_state.handle_gamepads_changed(&mappings, &[(0, pad_a)]);
+        state.handle_input(&mut input_state, gamepad_button(0, 2), true);
+        assert_eq!(expected, state.inputs);
+        state.handle_input(&mut input_state, gamepad_button(0, 1), true);
+        expected.p1.button1 = true;
+        assert_eq!(expected, state.inputs);
+        state.handle_input(&mut input_state, key_input!(F), true);
+        expected.p1.button2 = true;
+        assert_eq!(expected, state.inputs);
+
+        // Replacement while inputs are held
+        input_state.handle_gamepads_changed(&mappings, &[(0, pad_b)]);
+        take_events(&mut state.inputs, &mut state.hotkeys, &mut input_state);
+        expected.p1.button1 = false;
+        assert_eq!(expected, state.inputs);
+        state.handle_input(&mut input_state, key_input!(F), false);
+        expected.p1.button2 = false;
+        assert_eq!(expected, state.inputs);
+        state.handle_input(&mut input_state, gamepad_button(0, 1), true);
+        assert_eq!(expected, state.inputs);
+        state.handle_input(&mut input_state, gamepad_button(0, 2), true);
+        expected.p1.button1 = true;
+        assert_eq!(expected, state.inputs);
+
+        // Two gamepads, then a gamepad without a profile
+        input_state.handle_gamepads_changed(&mappings, &[(0, pad_a), (1, pad_b)]);
+        take_events(&mut state.inputs, &mut state.hotkeys, &mut input_state);
+        expected = SmsGgInputs::default();
+        assert_eq!(expected, state.inputs);
+        state.handle_input(&mut input_state, gamepad_button(1, 2), true);
+        expected.p2.button1 = true;
+        assert_eq!(expected, state.inputs);
+        state.handle_input(&mut input_state, gamepad_button(1, 7), true);
+        expected.pause = true;
+        assert_eq!(expected, state.inputs);
+
+        input_state.handle_gamepads_changed(&mappings, &[(0, unknown_pad)]);
+        take_events(&mut state.inputs, &mut state.hotkeys, &mut input_state);
+        state.handle_input(&mut input_state, gamepad_button(0, 1), true);
+        assert_eq!(SmsGgInputs::default(), state.inputs);
+    }
+
+    #[test]
+    fn genesis_profile_controls_nes() {
+        let guid: GamepadGuid = "03000000111100001111000000000000".parse().unwrap();
+        let mut profile = GamepadProfile::default_for(guid);
+        profile.genesis.p1.a = Some(vec![gamepad_button(0, 1)]);
+        profile.genesis.p1.c = Some(vec![gamepad_button(0, 2)]);
+        profile.genesis.p1.mode = Some(vec![gamepad_button(0, 3)]);
+
+        let gamepads = GamepadMappings::new(vec![profile], NesEmulator::gamepad_profile_mappings);
+        let mappings = AllMappings::new(&[], &[], &[], gamepads);
+        let (buttons, turbo) = mappings.with_connected_gamepads(&[(0, guid), (1, guid)]);
+
+        assert_eq!(
+            buttons,
+            vec![
+                ((NesButton::A, Player::One), vec![gamepad_button(0, 2)]),
+                ((NesButton::Select, Player::One), vec![gamepad_button(0, 3)]),
+                ((NesButton::A, Player::Two), vec![gamepad_button(1, 2)]),
+                ((NesButton::Select, Player::Two), vec![gamepad_button(1, 3)]),
+            ]
+        );
+        assert_eq!(turbo, vec![]);
     }
 
     #[test]

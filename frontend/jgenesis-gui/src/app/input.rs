@@ -10,6 +10,7 @@ use genesis_config::{GenesisButton, GenesisControllerType};
 use jgenesis_common::input::Player;
 use jgenesis_native_config::common::CommonAppConfig;
 use jgenesis_native_config::genesis::GenesisAppConfig;
+use jgenesis_native_config::input::gamepad::{GamepadGuid, GamepadProfile};
 use jgenesis_native_config::input::mappings::{
     GameBoyInputMapping, GbaInputMapping, GbaJoypadMapping, GbaSolarMapping,
     GenesisControllerMapping, GenesisInputMapping, HotkeyMapping, NesControllerMapping,
@@ -38,20 +39,20 @@ pub enum InputMappingSet {
     #[default]
     One,
     Two,
+    /// Covers SMS/GG and Genesis. Other consoles use the Genesis mapping of the gamepad.
+    Gamepad(GamepadGuid),
 }
 
 impl InputMappingSet {
-    fn label(self) -> &'static str {
-        match self {
-            Self::One => "Input Mapping #1",
-            Self::Two => "Input Mapping #2",
-        }
+    fn is_gamepad(self) -> bool {
+        matches!(self, Self::Gamepad(_))
     }
 
     fn smsgg(self, config: &mut InputAppConfig) -> &mut SmsGgInputMapping {
         match self {
             Self::One => &mut config.smsgg.mapping_1,
             Self::Two => &mut config.smsgg.mapping_2,
+            Self::Gamepad(guid) => &mut config.gamepad_profile_mut(guid).smsgg,
         }
     }
 
@@ -59,6 +60,7 @@ impl InputMappingSet {
         match self {
             Self::One => &mut config.genesis.mapping_1,
             Self::Two => &mut config.genesis.mapping_2,
+            Self::Gamepad(guid) => &mut config.gamepad_profile_mut(guid).genesis,
         }
     }
 
@@ -66,6 +68,7 @@ impl InputMappingSet {
         match self {
             Self::One => &mut config.nes.mapping_1,
             Self::Two => &mut config.nes.mapping_2,
+            Self::Gamepad(_) => unsupported_gamepad_profile(),
         }
     }
 
@@ -73,6 +76,7 @@ impl InputMappingSet {
         match self {
             Self::One => &mut config.snes.mapping_1,
             Self::Two => &mut config.snes.mapping_2,
+            Self::Gamepad(_) => unsupported_gamepad_profile(),
         }
     }
 
@@ -82,6 +86,7 @@ impl InputMappingSet {
             (Self::One, true) => &mut config.game_boy.mapping_1_turbo,
             (Self::Two, false) => &mut config.game_boy.mapping_2,
             (Self::Two, true) => &mut config.game_boy.mapping_2_turbo,
+            (Self::Gamepad(_), _) => unsupported_gamepad_profile(),
         }
     }
 
@@ -91,6 +96,7 @@ impl InputMappingSet {
             (Self::One, true) => &mut config.game_boy_advance.mapping_1_turbo,
             (Self::Two, false) => &mut config.game_boy_advance.mapping_2,
             (Self::Two, true) => &mut config.game_boy_advance.mapping_2_turbo,
+            (Self::Gamepad(_), _) => unsupported_gamepad_profile(),
         }
     }
 
@@ -98,6 +104,7 @@ impl InputMappingSet {
         match self {
             Self::One => &mut config.pc_engine.mapping_1,
             Self::Two => &mut config.pc_engine.mapping_2,
+            Self::Gamepad(_) => unsupported_gamepad_profile(),
         }
     }
 
@@ -105,8 +112,13 @@ impl InputMappingSet {
         match self {
             Self::One => &mut config.hotkeys.mapping_1,
             Self::Two => &mut config.hotkeys.mapping_2,
+            Self::Gamepad(_) => unsupported_gamepad_profile(),
         }
     }
+}
+
+fn unsupported_gamepad_profile() -> ! {
+    unreachable!("the settings window for this system does not offer gamepad profiles")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -571,16 +583,24 @@ impl App {
             ui.separator();
 
             Grid::new("smsgg_inputs").spacing([50.0, 5.0]).show(ui, |ui| {
-                ui.heading("Player 1");
-                ui.heading("Player 2");
+                let is_gamepad = mapping.is_gamepad();
+
+                ui.heading(if is_gamepad { "Gamepad" } else { "Player 1" });
+                if !is_gamepad {
+                    ui.heading("Player 2");
+                }
                 ui.end_row();
 
                 self.render_input_buttons("smsgg_p1_input_settings", mapping, &P1_BUTTONS, ui);
-                self.render_input_buttons("smsgg_p2_input_settings", mapping, &P2_BUTTONS, ui);
+                if !is_gamepad {
+                    self.render_input_buttons("smsgg_p2_input_settings", mapping, &P2_BUTTONS, ui);
+                }
                 ui.end_row();
 
                 self.render_configure_all_button(&P1_BUTTONS, mapping, ui);
-                self.render_configure_all_button(&P2_BUTTONS, mapping, ui);
+                if !is_gamepad {
+                    self.render_configure_all_button(&P2_BUTTONS, mapping, ui);
+                }
                 ui.end_row();
             });
 
@@ -595,7 +615,20 @@ impl App {
 
             ui.add_space(15.0);
 
+            if let InputMappingSet::Gamepad(guid) = mapping {
+                self.render_left_stick_checkbox(guid, ui);
+            }
+
             let mapping_config = mapping.smsgg(&mut self.config.input);
+            if let InputMappingSet::Gamepad(guid) = mapping {
+                render_gamepad_profile_buttons(
+                    mapping_config,
+                    GamepadProfile::default_for(guid).smsgg,
+                    ui,
+                );
+                return;
+            }
+
             ui.horizontal(|ui| {
                 ComboBox::new("smsgg_presets", "").selected_text("Apply preset...").show_ui(
                     ui,
@@ -732,6 +765,19 @@ impl App {
                     GenesisControllerType::Xe1ap => ("Player 2 - XE-1 AP", &P2_XE1AP),
                 };
 
+                if mapping.is_gamepad() {
+                    ui.heading("Gamepad (also used for non-Sega consoles)");
+                    ui.end_row();
+
+                    self.render_input_buttons("genesis_gamepad", mapping, &P1_GAMEPAD, ui);
+                    ui.end_row();
+
+                    self.render_configure_all_button(&P1_GAMEPAD, mapping, ui);
+                    ui.end_row();
+
+                    return;
+                }
+
                 ui.heading(p1_heading);
                 ui.heading(p2_heading);
                 ui.end_row();
@@ -747,7 +793,20 @@ impl App {
 
             ui.add_space(15.0);
 
+            if let InputMappingSet::Gamepad(guid) = mapping {
+                self.render_left_stick_checkbox(guid, ui);
+            }
+
             let mapping_config = mapping.genesis(&mut self.config.input);
+            if let InputMappingSet::Gamepad(guid) = mapping {
+                render_gamepad_profile_buttons(
+                    mapping_config,
+                    GamepadProfile::default_for(guid).genesis,
+                    ui,
+                );
+                return;
+            }
+
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(p1_type != GenesisControllerType::Xe1ap, |ui| {
                     ComboBox::new("genesis_presets", "").selected_text("Apply preset...").show_ui(
@@ -1569,7 +1628,7 @@ impl App {
                     continue;
                 };
 
-                let current_value_str = format_input_str(current_value.as_ref());
+                let current_value_str = format_input_str(current_value.as_ref(), mapping);
                 if ui.button(current_value_str).clicked() {
                     self.state.input_collection = Some(InputCollectionState::new(
                         &self.joysticks.borrow(),
@@ -1588,7 +1647,7 @@ impl App {
                 {
                     ui.label("Turbo");
 
-                    let turbo_value_str = format_input_str(turbo_value.as_ref());
+                    let turbo_value_str = format_input_str(turbo_value.as_ref(), mapping);
                     if ui.button(turbo_value_str).clicked() {
                         self.state.input_collection = Some(InputCollectionState::new(
                             &self.joysticks.borrow(),
@@ -1609,11 +1668,23 @@ impl App {
     }
 
     fn render_mapping_set_selector(&mut self, window: OpenWindow, ui: &mut Ui) -> InputMappingSet {
+        let mut options = vec![
+            (InputMappingSet::One, "Input Mapping #1".to_owned()),
+            (InputMappingSet::Two, "Input Mapping #2".to_owned()),
+        ];
+        if matches!(window, OpenWindow::SmsGgInput | OpenWindow::GenesisInput) {
+            options.extend(self.gamepad_mapping_sets());
+        }
+
         let field = self.state.input_mapping_sets.entry(window).or_default();
+        if options.iter().all(|(set, _)| set != field) {
+            // The selected gamepad is disconnected
+            *field = InputMappingSet::default();
+        }
 
         ui.horizontal(|ui| {
-            for set in [InputMappingSet::One, InputMappingSet::Two] {
-                let button = Button::new(set.label()).selected(*field == set);
+            for (set, label) in options {
+                let button = Button::new(label).selected(*field == set);
                 if ui.add(button).clicked() {
                     *field = set;
                 }
@@ -1621,6 +1692,47 @@ impl App {
         });
 
         *field
+    }
+
+    fn gamepad_mapping_sets(&self) -> Vec<(InputMappingSet, String)> {
+        let joysticks = self.joysticks.borrow();
+
+        let mut sets: Vec<(InputMappingSet, String)> = vec![];
+        for (device_id, guid) in joysticks.device_guids() {
+            let set = InputMappingSet::Gamepad(guid);
+            if let Some(joystick) = joysticks.device(device_id)
+                && sets.iter().all(|&(other, _)| other != set)
+            {
+                sets.push((set, joystick.name()));
+            }
+        }
+
+        sets
+    }
+
+    fn render_left_stick_checkbox(&mut self, guid: GamepadGuid, ui: &mut Ui) {
+        if GamepadProfile::left_stick_for(guid).is_none() {
+            return;
+        }
+
+        ui.checkbox(
+            &mut self.config.input.gamepad_profile_mut(guid).left_stick_dpad,
+            "Also use the left stick as a D-pad",
+        );
+        ui.add_space(5.0);
+    }
+
+    /// Names the profiles of connected gamepads, and removes those that the user has not modified.
+    pub(super) fn clean_up_gamepad_profiles(&mut self) {
+        for (_, (joystick, _)) in self.joysticks.borrow().all_devices() {
+            let guid = GamepadGuid::of(joystick);
+            for profile in &mut self.config.input.gamepad_profiles {
+                if profile.guid == guid && profile.name.is_empty() {
+                    profile.name = joystick.name();
+                }
+            }
+            self.config.input.remove_unmodified_gamepad_profile(guid);
+        }
     }
 
     fn render_configure_all_button(
@@ -1640,7 +1752,23 @@ impl App {
     }
 }
 
-fn format_input_str(value: Option<&Vec<GenericInput>>) -> String {
+fn render_gamepad_profile_buttons<Mapping: Default + PartialEq>(
+    mapping: &mut Mapping,
+    default_mapping: Mapping,
+    ui: &mut Ui,
+) {
+    ui.horizontal(|ui| {
+        if default_mapping != Mapping::default() && ui.button("Restore Defaults").clicked() {
+            *mapping = default_mapping;
+        }
+
+        if ui.button("Clear All").clicked() {
+            *mapping = Mapping::default();
+        }
+    });
+}
+
+fn format_input_str(value: Option<&Vec<GenericInput>>, mapping: InputMappingSet) -> String {
     let none = || "<None>".into();
 
     let Some(value) = value else {
@@ -1651,7 +1779,13 @@ fn format_input_str(value: Option<&Vec<GenericInput>>) -> String {
         return none();
     }
 
-    let s: Vec<_> = value.iter().map(|&input| input.to_string()).collect();
+    let s: Vec<_> = value
+        .iter()
+        .map(|&input| match input {
+            GenericInput::Gamepad { action, .. } if mapping.is_gamepad() => action.to_string(),
+            _ => input.to_string(),
+        })
+        .collect();
 
     s.join(" + ")
 }

@@ -1,10 +1,16 @@
 use crate::config::{CommonConfig, PcEngineConfig};
-use crate::mainloop::create::{CreatableEmulator, ReadInputResult, RomPatchResult, WindowTitle};
+use crate::mainloop::create::{
+    CreatableEmulator, ReadInputResult, RomPatchResult, WindowTitle, convert_genesis_mappings,
+};
 use crate::mainloop::{CreatedEmulator, NativeDebugFn, create, file_name_no_ext};
 use crate::{NativeEmulator, NativeEmulatorError, NativeEmulatorResult, extensions};
 use cdrom::reader::CdRomFileFormat;
+use genesis_config::GenesisButton;
 use jgenesis_common::frontend::{EmulatorTrait, SaveWriter};
+use jgenesis_common::input::Player;
+use jgenesis_native_config::input::gamepad::GamepadProfile;
 use jgenesis_native_config::input::mappings::ButtonMappingVec;
+use pce_config::PceButton;
 use pce_core::api::PcEngineEmulator;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -106,6 +112,29 @@ impl CreatableEmulator for PcEngineEmulator {
 
     fn turbo_input_mappings(config: &Self::NativeConfig) -> ButtonMappingVec<'_, Self::Button> {
         config.inputs.to_turbo_mapping_vec()
+    }
+
+    fn gamepad_profile_mappings(
+        profile: &GamepadProfile,
+        player: Player,
+    ) -> (ButtonMappingVec<'_, Self::Button>, ButtonMappingVec<'_, Self::Button>) {
+        convert_genesis_mappings(profile, player, |button| {
+            Some(match button {
+                GenesisButton::Up => PceButton::Up,
+                GenesisButton::Left => PceButton::Left,
+                GenesisButton::Right => PceButton::Right,
+                GenesisButton::Down => PceButton::Down,
+                GenesisButton::A => PceButton::Button3,
+                GenesisButton::B => PceButton::Button2,
+                GenesisButton::C => PceButton::Button1,
+                GenesisButton::X => PceButton::Button4,
+                GenesisButton::Y => PceButton::Button5,
+                GenesisButton::Z => PceButton::Button6,
+                GenesisButton::Start => PceButton::Run,
+                GenesisButton::Mode => PceButton::Select,
+                _ => return None,
+            })
+        })
     }
 
     fn change_disc(

@@ -1,10 +1,13 @@
 use crate::config::{CommonConfig, GameBoyAdvanceConfig};
-use crate::mainloop::create::{CreatableEmulator, ReadInputResult};
+use crate::mainloop::create::{CreatableEmulator, ReadInputResult, convert_genesis_mappings};
 use crate::mainloop::{CreatedEmulator, NativeDebugFn, create, file_name_no_ext};
 use crate::{NativeEmulator, NativeEmulatorError, NativeEmulatorResult, extensions};
-use gba_config::{GbaInputs, SolarSensorState};
+use gba_config::{GbaButton, GbaInputs, SolarSensorState};
 use gba_core::api::GameBoyAdvanceEmulator;
+use genesis_config::GenesisButton;
 use jgenesis_common::frontend::SaveWriter;
+use jgenesis_common::input::Player;
+use jgenesis_native_config::input::gamepad::GamepadProfile;
 use jgenesis_native_config::input::mappings::ButtonMappingVec;
 use std::fs;
 
@@ -78,6 +81,28 @@ impl CreatableEmulator for GameBoyAdvanceEmulator {
 
     fn turbo_input_mappings(config: &Self::NativeConfig) -> ButtonMappingVec<'_, Self::Button> {
         config.inputs.to_turbo_mapping_vec()
+    }
+
+    fn gamepad_profile_mappings(
+        profile: &GamepadProfile,
+        _player: Player,
+    ) -> (ButtonMappingVec<'_, Self::Button>, ButtonMappingVec<'_, Self::Button>) {
+        // All gamepads control the same buttons
+        convert_genesis_mappings(profile, Player::One, |button| {
+            Some(match button {
+                GenesisButton::Up => GbaButton::Up,
+                GenesisButton::Left => GbaButton::Left,
+                GenesisButton::Right => GbaButton::Right,
+                GenesisButton::Down => GbaButton::Down,
+                GenesisButton::B => GbaButton::B,
+                GenesisButton::C => GbaButton::A,
+                GenesisButton::X => GbaButton::L,
+                GenesisButton::Z => GbaButton::R,
+                GenesisButton::Start => GbaButton::Start,
+                GenesisButton::Mode => GbaButton::Select,
+                _ => return None,
+            })
+        })
     }
 
     fn debug_fn() -> Option<NativeDebugFn<Self>> {

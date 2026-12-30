@@ -9,6 +9,8 @@ use genesis_config::{GenesisController, GenesisInputs, GenesisRegion};
 use genesis_core::GenesisEmulator;
 use genesis_core::api::GenesisHardware;
 use jgenesis_common::frontend::{EmulatorTrait, SaveWriter};
+use jgenesis_common::input::Player;
+use jgenesis_native_config::input::gamepad::GamepadProfile;
 use jgenesis_native_config::input::mappings::ButtonMappingVec;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -153,6 +155,19 @@ impl CreatableEmulator for GenesisEmulator {
 
     fn turbo_input_mappings(config: &Self::NativeConfig) -> ButtonMappingVec<'_, Self::Button> {
         config.inputs.to_turbo_mapping_vec()
+    }
+
+    fn gamepad_profile_mappings(
+        profile: &GamepadProfile,
+        player: Player,
+    ) -> (ButtonMappingVec<'_, Self::Button>, ButtonMappingVec<'_, Self::Button>) {
+        let mut buttons = vec![];
+        profile.genesis.p1.to_mapping_vec(player, &mut buttons);
+
+        let mut turbo = vec![];
+        profile.genesis.p1_turbo.to_mapping_vec(player, &mut turbo);
+
+        (buttons, turbo)
     }
 
     fn change_disc(

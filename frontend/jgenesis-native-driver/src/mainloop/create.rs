@@ -1,14 +1,18 @@
 use crate::archive::{ArchiveEntry, ArchiveError};
 use crate::config::CommonConfig;
-use crate::input::Joysticks;
+use crate::input::{GamepadMappings, Joysticks};
 use crate::mainloop::runner::RunnerCommand;
 use crate::mainloop::save::FsSaveWriter;
 use crate::mainloop::{CreatedEmulator, MODAL_DURATION, NativeDebugFn, NativeEmulatorArgs, save};
 use crate::{NativeEmulator, NativeEmulatorError, NativeEmulatorResult, archive, extensions};
 use cdrom::reader::{CdRom, CdRomFileFormat};
+use genesis_config::GenesisButton;
+use genesis_core::GenesisEmulator;
 use jgenesis_common::frontend::{EmulatorTrait, SaveWriter};
+use jgenesis_common::input::Player;
 use jgenesis_common::patch::{BpsError, IpsError};
 use jgenesis_native_config::common::ApplyPatches;
+use jgenesis_native_config::input::gamepad::GamepadProfile;
 use jgenesis_native_config::input::mappings::ButtonMappingVec;
 use sdl3::mouse::MouseUtil;
 use sdl3::{AudioSubsystem, EventPump, VideoSubsystem};
@@ -141,6 +145,12 @@ pub trait CreatableEmulator: EmulatorTrait + Sized {
         vec![]
     }
 
+    /// Regular and turbo button mappings from a gamepad profile, for the given player.
+    fn gamepad_profile_mappings(
+        profile: &GamepadProfile,
+        player: Player,
+    ) -> (ButtonMappingVec<'_, Self::Button>, ButtonMappingVec<'_, Self::Button>);
+
     #[allow(unused_variables)]
     fn change_disc(
         &mut self,
@@ -159,6 +169,30 @@ pub trait CreatableEmulator: EmulatorTrait + Sized {
     fn debug_fn() -> Option<NativeDebugFn<Self>> {
         None
     }
+}
+
+/// Converts the Genesis mappings of a gamepad profile to the buttons of another console. `button_fn`
+/// returns `None` for Genesis buttons that the console does not use.
+pub(crate) fn convert_genesis_mappings<'a, Button>(
+    profile: &'a GamepadProfile,
+    player: Player,
+    button_fn: fn(GenesisButton) -> Option<Button>,
+) -> (ButtonMappingVec<'a, Button>, ButtonMappingVec<'a, Button>) {
+    let convert = |genesis: ButtonMappingVec<'a, GenesisButton>| {
+        genesis
+            .into_iter()
+            .filter_map(|((button, player), inputs)| Some(((button_fn(button)?, player), inputs)))
+            .collect()
+    };
+
+    let (buttons, turbo) = GenesisEmulator::gamepad_profile_mappings(profile, player);
+    (convert(buttons), convert(turbo))
+}
+
+fn gamepad_mappings<Emulator: CreatableEmulator>(
+    config: &CommonConfig,
+) -> GamepadMappings<Emulator::Button> {
+    GamepadMappings::new(config.gamepad_profiles.clone(), Emulator::gamepad_profile_mappings)
 }
 
 impl<Emulator: CreatableEmulator> NativeEmulator<Emulator> {
@@ -201,6 +235,7 @@ impl<Emulator: CreatableEmulator> NativeEmulator<Emulator> {
             determined_paths.save_path,
             determined_paths.save_state_path,
             Emulator::input_mappings(&config),
+            gamepad_mappings::<Emulator>(common_config),
         )
         .with_initial_inputs(Emulator::initial_inputs(&config))
         .with_turbo_mappings(Emulator::turbo_input_mappings(&config))
@@ -253,6 +288,7 @@ impl<Emulator: CreatableEmulator> NativeEmulator<Emulator> {
             common_config,
             &Emulator::input_mappings(&config),
             &Emulator::turbo_input_mappings(&config),
+            gamepad_mappings::<Emulator>(common_config),
         );
 
         Emulator::reload_native_config(self, &config)

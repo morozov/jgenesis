@@ -12,6 +12,7 @@ use jgenesis_common::frontend::{ColorCorrection, FiniteF32, WindowSize};
 use jgenesis_native_config::common::{
     ApplyPatches, ConfigSavePath, HideMouseCursor, PauseEmulator, SavePath,
 };
+use jgenesis_native_config::input::gamepad::GamepadProfile;
 use jgenesis_native_config::input::mappings::PceInputConfig;
 use jgenesis_native_config::input::mappings::{
     GameBoyInputConfig, GbaInputConfig, GenesisInputConfig, HotkeyConfig, NesInputConfig,
@@ -88,6 +89,8 @@ pub struct CommonConfig {
     pub invert_gyro_joy_axis: bool,
     #[cfg_display(indent_nested)]
     pub hotkey_config: HotkeyConfig,
+    #[cfg_display(skip)]
+    pub gamepad_profiles: Vec<GamepadProfile>,
     pub pause_emulator: PauseEmulator,
     pub hide_mouse_cursor: HideMouseCursor,
     pub egui_theme: EguiTheme,
@@ -357,6 +360,7 @@ impl AppConfigExt for AppConfig {
             gyro_sensitivity: self.input.gyro_sensitivity,
             invert_gyro_joy_axis: self.input.invert_gyro_joy_axis,
             hotkey_config: self.input.hotkeys.clone(),
+            gamepad_profiles: self.input.gamepad_profiles.clone(),
             pause_emulator: self.common.pause_emulator,
             hide_mouse_cursor: self.common.hide_mouse_cursor,
             egui_theme: self.egui_theme,

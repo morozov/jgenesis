@@ -1,0 +1,37 @@
+# Built-in gamepad profiles.
+#
+# Only two kinds of gamepads need a profile here: those that SDL does not know, and those whose
+# buttons are not in the positions that SDL reports. All others get a default mapping from SDL.
+#
+# To add a gamepad, configure it in the app's input settings, then copy its
+# [[input.gamepad_profiles]] entry from jgenesis-config.toml. Remove the "input." prefix from the
+# table names.
+
+[[gamepad_profiles]]
+guid = "0300cb1c0d0f0000c100000072056800"
+name = "Retro-Bit SEGA USB controller (Switch mode)"
+
+[gamepad_profiles.smsgg]
+pause = [{ type = "Gamepad", gamepad_idx = 0, action = "Button 6" }]
+
+[gamepad_profiles.smsgg.p1]
+up = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 1 -" }]
+left = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 0 -" }]
+right = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 0 +" }]
+down = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 1 +" }]
+button1 = [{ type = "Gamepad", gamepad_idx = 0, action = "Button 0" }]
+button2 = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 5 +" }]
+
+[gamepad_profiles.genesis.p1]
+up = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 1 -" }]
+left = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 0 -" }]
+right = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 0 +" }]
+down = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 1 +" }]
+a = [{ type = "Gamepad", gamepad_idx = 0, action = "Button 1" }]
+b = [{ type = "Gamepad", gamepad_idx = 0, action = "Button 0" }]
+c = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 5 +" }]
+x = [{ type = "Gamepad", gamepad_idx = 0, action = "Button 3" }]
+y = [{ type = "Gamepad", gamepad_idx = 0, action = "Button 2" }]
+z = [{ type = "Gamepad", gamepad_idx = 0, action = "Axis 4 +" }]
+start = [{ type = "Gamepad", gamepad_idx = 0, action = "Button 6" }]
+mode = [{ type = "Gamepad", gamepad_idx = 0, action = "Button 4" }]
